@@ -89,3 +89,19 @@ tests:
   - eval_time: 70m
     alertname: SLOAvailabilityFastBurn
     exp_alerts: []
+- name: 'no errors at all: SLI is 0, not missing'
+  interval: 1m
+  input_series:
+  - series: http_requests_total{job="checkout",route="/checkout",status="200"}
+    values: 0+600x30
+  promql_expr_test:
+  - expr: slo:availability:error_ratio_rate5m
+    eval_time: 20m
+    exp_samples:
+    - labels: slo:availability:error_ratio_rate5m{service="checkout",slo="availability"}
+      value: 0
+  - expr: slo:availability:error_budget_remaining
+    eval_time: 20m
+    exp_samples:
+    - labels: slo:availability:error_budget_remaining{service="checkout",slo="availability"}
+      value: 1

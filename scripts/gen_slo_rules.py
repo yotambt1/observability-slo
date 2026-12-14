@@ -20,7 +20,12 @@ SLOS = {
     "availability": (
         0.005,
         "error_ratio",
-        lambda w: f'sum(rate(http_requests_total{{{SEL},status=~"5.."}}[{w}])) / sum(rate(http_requests_total{{{SEL}}}[{w}]))',
+        # `or vector(0)`: with zero errors there is no 5xx series at all, and an empty
+        # numerator would make the whole SLI disappear exactly when the service is healthy.
+        lambda w: (
+            f'(sum(rate(http_requests_total{{{SEL},status=~"5.."}}[{w}])) or vector(0))'
+            f" / sum(rate(http_requests_total{{{SEL}}}[{w}]))"
+        ),
         "SLO: 99.5% of requests succeed",
     ),
     "latency": (
