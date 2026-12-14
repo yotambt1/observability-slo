@@ -1,0 +1,68 @@
+name: observability-slo
+
+services:
+  checkout:
+    build: ./app
+    environment:
+      OTEL_SERVICE_NAME: checkout
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+    ports: ["8000:8000"]
+    depends_on: [otel-collector]
+
+  loadgen:
+    image: python:3.13-slim
+    command:
+      - python
+      - -c
+      - |
+        import time, urllib.request
+        while True:
+            try: urllib.request.urlopen(urllib.request.Request("http://checkout:8000/checkout", method="POST"), timeout=5)
+            except Exception: pass
+            time.sleep(0.1)
+    depends_on: [checkout]
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.167.0
+    command: ["--config=/etc/otelcol/collector.yaml"]
+    volumes: ["./otel/collector.yaml:/etc/otelcol/collector.yaml:ro"]
+    ports: ["4317:4317", "4318:4318"]
+    depends_on: [loki, tempo]
+
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --enable-feature=exemplar-storage
+      - --web.enable-lifecycle
+    volumes: ["./prometheus:/etc/prometheus:ro"]
+    ports: ["9090:9090"]
+
+  alertmanager:
+    image: prom/alertmanager:v0.35.1
+    volumes: ["./prometheus/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro"]
+    ports: ["9093:9093"]
+
+  loki:
+    image: grafana/loki:3.7.11
+    command: ["-config.file=/etc/loki/loki.yaml"]
+    volumes: ["./loki/loki.yaml:/etc/loki/loki.yaml:ro"]
+    ports: ["3100:3100"]
+
+  tempo:
+    image: grafana/tempo:2.10.11
+    command: ["-config.file=/etc/tempo/tempo.yaml"]
+    volumes: ["./tempo/tempo.yaml:/etc/tempo/tempo.yaml:ro"]
+    ports: ["3200:3200"]
+
+  grafana:
+    image: grafana/grafana:13.4.0
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: admin          # local demo only
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports: ["3000:3000"]
+    depends_on: [prometheus, loki, tempo]

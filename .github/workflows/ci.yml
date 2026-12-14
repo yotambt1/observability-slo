@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  app:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install -r requirements-dev.txt ruff
+      - run: ruff check .
+      - run: pytest -q
+
+  rules-and-configs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Generated SLO rules are up to date
+        run: |
+          pip install pyyaml
+          python3 scripts/gen_slo_rules.py
+          git diff --exit-code prometheus/slo-rules.yml
+      - name: promtool check config + rules
+        run: |
+          docker run --rm -v "$PWD/prometheus:/etc/prometheus" --entrypoint promtool prom/prometheus:v3.17.0 check config /etc/prometheus/prometheus.yml
+          docker run --rm -v "$PWD/prometheus:/etc/prometheus" --entrypoint promtool prom/prometheus:v3.17.0 check rules /etc/prometheus/slo-rules.yml
+      - name: Unit-test the SLO alerts (promtool test rules)
+        run: docker run --rm -v "$PWD/prometheus:/etc/prometheus" --entrypoint promtool prom/prometheus:v3.17.0 test rules /etc/prometheus/tests/slo-rules.test.yml
+      - name: Validate OTel Collector config
+        run: docker run --rm -v "$PWD/otel:/cfg" otel/opentelemetry-collector-contrib:0.167.0 validate --config=/cfg/collector.yaml
+      - name: Validate Loki config
+        run: docker run --rm -v "$PWD/loki:/cfg" grafana/loki:3.7.11 -config.file=/cfg/loki.yaml -verify-config
+      - name: Compose file
+        run: docker compose config -q
+
+  e2e:
+    needs: [app, rules-and-configs]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker compose up -d --build
+      - run: ./scripts/e2e.sh
+      - if: failure()
+        run: docker compose ps && docker compose logs --tail=80
+      - if: always()
+        run: docker compose down -v

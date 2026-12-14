@@ -1,0 +1,91 @@
+# promtool test rules prometheus/tests/slo-rules.test.yml
+rule_files:
+- ../slo-rules.yml
+evaluation_interval: 30s
+tests:
+- name: '9% errors for over an hour: page and ticket'
+  interval: 1m
+  input_series:
+  - series: http_requests_total{job="checkout",route="/checkout",status="200"}
+    values: 0+600x180
+  - series: http_requests_total{job="checkout",route="/checkout",status="502"}
+    values: 0+60x180
+  alert_rule_test:
+  - eval_time: 70m
+    alertname: SLOAvailabilityFastBurn
+    exp_alerts:
+    - exp_labels:
+        severity: page
+        service: checkout
+        slo: availability
+      exp_annotations:
+        summary: 'checkout is burning its availability error budget 14.4x too fast (SLO: 99.5% of requests succeed); at this rate a 30-day budget is gone in ~2 days'
+        runbook: docs/runbooks.md#fast-burn
+  - eval_time: 70m
+    alertname: SLOAvailabilitySlowBurn
+    exp_alerts:
+    - exp_labels:
+        severity: ticket
+        service: checkout
+        slo: availability
+      exp_annotations:
+        summary: 'checkout is burning its availability error budget 6x too fast (SLO: 99.5% of requests succeed); at this rate a 30-day budget is gone in ~5 days'
+        runbook: docs/runbooks.md#slow-burn
+  promql_expr_test:
+  - expr: round(slo:availability:error_ratio_rate5m, 0.001)
+    eval_time: 30m
+    exp_samples:
+    - labels: '{service="checkout",slo="availability"}'
+      value: 0.091
+- name: 'healthy service (0.1% errors): no alerts'
+  interval: 1m
+  input_series:
+  - series: http_requests_total{job="checkout",route="/checkout",status="200"}
+    values: 0+999x180
+  - series: http_requests_total{job="checkout",route="/checkout",status="502"}
+    values: 0+1x180
+  alert_rule_test:
+  - eval_time: 70m
+    alertname: SLOAvailabilityFastBurn
+    exp_alerts: []
+  - eval_time: 70m
+    alertname: SLOAvailabilitySlowBurn
+    exp_alerts: []
+  promql_expr_test:
+  - expr: round(slo:availability:error_budget_remaining, 0.01)
+    eval_time: 60m
+    exp_samples:
+    - labels: '{service="checkout",slo="availability"}'
+      value: 0.8
+- name: '10% slow requests: ticket, but not a page'
+  interval: 1m
+  input_series:
+  - series: http_request_duration_seconds_bucket{job="checkout",route="/checkout",le="0.3"}
+    values: 0+540x180
+  - series: http_request_duration_seconds_count{job="checkout",route="/checkout"}
+    values: 0+600x180
+  alert_rule_test:
+  - eval_time: 70m
+    alertname: SLOLatencyFastBurn
+    exp_alerts: []
+  - eval_time: 70m
+    alertname: SLOLatencySlowBurn
+    exp_alerts:
+    - exp_labels:
+        severity: ticket
+        service: checkout
+        slo: latency
+      exp_annotations:
+        summary: 'checkout is burning its latency error budget 6x too fast (SLO: 99% of requests under 300 ms); at this rate a 30-day budget is gone in ~5 days'
+        runbook: docs/runbooks.md#slow-burn
+- name: a 3-minute error spike is too short to page
+  interval: 1m
+  input_series:
+  - series: http_requests_total{job="checkout",route="/checkout",status="200"}
+    values: 0+600x120
+  - series: http_requests_total{job="checkout",route="/checkout",status="502"}
+    values: 0x60 0+300x3 900x57
+  alert_rule_test:
+  - eval_time: 70m
+    alertname: SLOAvailabilityFastBurn
+    exp_alerts: []

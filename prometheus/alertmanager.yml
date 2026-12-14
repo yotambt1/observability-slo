@@ -1,0 +1,9 @@
+route:
+  receiver: default
+  group_by: [alertname, slo]
+  routes:
+    - matchers: [severity="page"]
+      receiver: pager
+receivers:
+  - name: default      # tickets: point at Slack / Jira
+  - name: pager        # pages: point at PagerDuty / Opsgenie
